@@ -1,0 +1,79 @@
+name: Public Atto LLVM angle and bundle validation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-angle-bundle.yml'
+permissions:
+  contents: read
+jobs:
+  exact-tree:
+    if: github.head_ref == 'atto-llvm-validation/20261128-angle-bundle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 345f09bdd8dc951150b52ca1a552bff13ec6dbbc
+      BUNDLE: ce9f4945b2152790edeb3e458af4ea82d91d9b9d
+      ANGLE: f3e7298aaf473240fbdb2522b076b3d43481b860
+    steps:
+      - name: Exact public Git source
+        run: |
+          set -euo pipefail
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$BUNDLE" "$ANGLE"
+          for sha in "$BASE" "$BUNDLE" "$ANGLE"; do
+            test "$(git rev-parse "$sha^{commit}")" = "$sha"
+            git log -1 --format='%H %T' "$sha"
+          done
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$BUNDLE"
+          git log -1 --format='PREFIX %H %T'
+          test -z "$(git status --porcelain)"
+      - name: Execute native host binder and process tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          cmake -S native -B build-native -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native --parallel 2
+          ctest --test-dir build-native --no-tests=error --output-on-failure
+          for cxx in g++ clang++; do
+            for opt in -O1 -O2; do
+              "$cxx" -std=c++17 "$opt" -g -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -I native/include/atto native/tests/parametric_bundle_bounded_refinement_test.cpp -o /tmp/atto-bundle
+              ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/atto-bundle
+            done
+          done
+      - name: Merge angle grammar and run real Wasm guests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$ANGLE"
+          git log -1 --format='STACK %H %T'
+          cargo test --locked --manifest-path frontend/Cargo.toml --test return_first_bullet -- --nocapture
+          cargo test --locked --manifest-path frontend/Cargo.toml --lib
+          git diff --exit-code
+
+  macos-portability:
+    if: github.head_ref == 'atto-llvm-validation/20261128-angle-bundle'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      EXPECTED: ce9f4945b2152790edeb3e458af4ea82d91d9b9d
+      TREE: e7ce837736a990ca103800ebb52b32b0013d5418
+    steps:
+      - name: Checkout exact public source and build macOS host tests
+        run: |
+          set -euo pipefail
+          git init source
+          cd source
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$EXPECTED"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git log -1 --format='%H %T'
+          cmake -S native -B build-native -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native --parallel 2
+          ctest --test-dir build-native --no-tests=error --output-on-failure
