@@ -1,0 +1,51 @@
+name: Public Atto LLVM native parser integration
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-native-parser.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.head_ref == 'atto-llvm-validation/20261128-native-parser'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 3ad859fca1fb94d5e08cacb5bafbeb4c9aeb0623
+      SPAWN: 2e9bd136c9b2bb39b69cb0029396aeea7f0329e2
+      RECORD: 722f6fda1fc9ef0c770ef71ac7d59d6f5e3ca9f0
+    steps:
+      - name: Exact source and real LLVM SDK
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y llvm-18-dev clang-18
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$SPAWN" "$RECORD"
+          for sha in "$BASE" "$SPAWN" "$RECORD"; do
+            test "$(git rev-parse "$sha^{commit}")" = "$sha"
+            git log -1 --format='%H %T' "$sha"
+          done
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$SPAWN"
+          git log -1 --format='SPAWN %H %T'
+      - name: Real native actor admission
+        working-directory: source
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DBUILD_TESTING=ON
+          cmake --build build --target oreslang-native-actor-max-threads-admission-test --parallel 2
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^native_actor_max_threads_source_admission$'
+      - name: Native Record guest plus actor regression
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$RECORD"
+          git log -1 --format='RECORD %H %T'
+          cmake --build build --target oreslang-llvmc oreslang-native-actor-max-threads-admission-test --parallel 2
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^(native_actor_max_threads_source_admission|native_named_aggregate_types)$'
+          git diff --exit-code
