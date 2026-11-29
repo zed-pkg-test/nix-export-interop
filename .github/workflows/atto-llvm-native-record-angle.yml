@@ -12,9 +12,9 @@ jobs:
     timeout-minutes: 40
     env:
       GIT_TERMINAL_PROMPT: '0'
-      BASE: 073d40e8e1528593eb95572b5992e890dea4a270
+      BASE: eef33031acb4e668d6d0f80d29c7f752e4d0724b
       RECORD: 2fa278dfd28c3456125c77e67a0e8fb262018191
-      ANGLE: 87d6d83f4389b7153f78eaa72484f7844c700acb
+      ANGLE: 0a4eed811abb1222cb749e1d98706172c6cddd3a
     steps:
       - name: Exact source and real native LLVM compiler
         run: |
@@ -28,7 +28,7 @@ jobs:
           git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$RECORD" "$ANGLE"
           for sha in "$BASE" "$RECORD" "$ANGLE"; do test "$(git rev-parse "$sha^{commit}")" = "$sha"; git log -1 --format='%H %T' "$sha"; done
           git checkout --detach "$BASE"
-          git merge --no-ff --no-edit "$RECORD"
+          git merge-base --is-ancestor "$RECORD" HEAD
           git log -1 --format='RECORD %H %T'
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DBUILD_TESTING=ON
           cmake --build build --target oreslang-llvmc --parallel 2
