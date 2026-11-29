@@ -1,0 +1,58 @@
+name: Public Atto LLVM colon switch and binding arrows
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-switch-arrow.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.head_ref == 'atto-llvm-validation/20261128-switch-arrow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 0fbeb70e95da4a63d95920a66ded535e4acac0b9
+      SWITCH: d57af1a85080a9b58118106b9ac0d78eb834ea0a
+      ARROW: fb31126c49eaa5cc1202cc5c55c706e201e3471d
+    steps:
+      - name: Native colon switch allocation and executable regression
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y llvm-18-dev clang-18
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$SWITCH" "$ARROW"
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$SWITCH"
+          test "$(git rev-parse 'HEAD^{tree}')" = a4834d086de78992e057b32b75351e2f68d5b462
+          git log -1 --format='SWITCH %H %T'
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DBUILD_TESTING=ON
+          cmake --build build --target oreslang-llvmc --parallel 2
+          bash tests/scalar_colon_switch.sh "$PWD/build/oreslang-llvmc" clang-18
+      - name: Binding arrow compiler and linked guests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$ARROW"
+          test "$(git rev-parse 'HEAD^{tree}')" = 6608cdffe59e7de9bc4898b204b59572073bf8e9
+          git log -1 --format='ARROW %H %T'
+          cmake --build build --target oreslang-llvmc oreslang-native-ownership-bang-aliases-test --parallel 2
+          build/oreslang-native-ownership-bang-aliases-test "$PWD/tests/fixtures/ownership-bang-v1" --binding-arrow-only
+          work=$(mktemp -d)
+          for body in 'let a <- 42; return a;' 'let int a <- 42; return a;' 'let a = 0; set a <- 42; return a;' 'let bool flag <- true; return flag ? 42 : 0;'; do
+            printf 'pub fnc main(): int { %s }\n' "$body" > "$work/arrow.atto"
+            build/oreslang-llvmc "$work/arrow.atto" > "$work/arrow.ll"
+            test -s "$work/arrow.ll"
+            for opt in 0 2; do
+              clang-18 "-O$opt" -x ir "$work/arrow.ll" -o "$work/arrow"
+              code=0; "$work/arrow" || code=$?
+              test "$code" -eq 42
+            done
+          done
+          echo 'NATIVE_BINDING_ARROW_GUEST_PASS 8 executions'
+          bash tests/scalar_colon_switch.sh "$PWD/build/oreslang-llvmc" clang-18
+          git diff --exit-code
