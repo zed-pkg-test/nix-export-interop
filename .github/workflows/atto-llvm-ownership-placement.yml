@@ -1,0 +1,50 @@
+name: Public Atto LLVM ownership and placement
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-ownership-placement.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'atto-llvm-validation/20261128-ownership-placement'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 073d40e8e1528593eb95572b5992e890dea4a270
+      OWN: fd8b67d1faae33136f999673a52fba7e2475baef
+      PLACE: f9344bc573194258768f51552a3a139c664c2ee4
+    steps:
+      - name: Exact source, solver and compiler ownership regressions
+        run: |
+          set -euo pipefail
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$OWN" "$PLACE"
+          for sha in "$BASE" "$OWN" "$PLACE"; do
+            test "$(git rev-parse "$sha^{commit}")" = "$sha"
+            git log -1 --format='%H %T' "$sha"
+          done
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$OWN"
+          git log -1 --format='OWN %H %T'
+          if ! command -v z3; then sudo apt-get update -qq && sudo apt-get install -y z3; fi
+          z3 -smt2 tests/formal/ownership_ticket_namespace.smt2 | tee /tmp/ownership.log
+          diff -u <(printf 'unsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\n') /tmp/ownership.log
+          for test in ownership_cfg_dataflow_test ownership_cfg_phi_loan_adversarial_test ownership_dataflow_v1_test; do
+            clang++ -std=c++17 -O1 -UNDEBUG -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -I src/main/cpp "tests/$test.cpp" -o "/tmp/$test"
+            ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "/tmp/$test"
+          done
+      - name: Real native placement guests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$PLACE"
+          git log -1 --format='PLACE %H %T'
+          cargo test --locked --manifest-path frontend/Cargo.toml --lib
+          cargo build --locked --manifest-path frontend/Cargo.toml --bin attoc
+          ATTOC="$PWD/frontend/target/debug/attoc" node frontend/tests/physical_placement_native_clang.mjs
+          git diff --exit-code
