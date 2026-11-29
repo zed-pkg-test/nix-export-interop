@@ -1,0 +1,48 @@
+name: Public Atto LLVM typed actor and shift proof
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-actor-shift.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'atto-llvm-validation/20261128-actor-shift'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 2abcb237e8b4491fcc360faf53da2f9e94ab9a29
+      ACTOR: 12729f6563bc4080504348c85f28e4f84786401d
+      SHIFT: 6eb68b47bc5c15e7699144d5a5a664f1efd04075
+    steps:
+      - name: Real typed actor conformance on pinned public tree
+        run: |
+          set -euo pipefail
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$ACTOR" "$SHIFT"
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$ACTOR"
+          test "$(git rev-parse 'HEAD^{tree}')" = 587b9e905b9a58c02925e77cb6b63fe226bab3eb
+          git log -1 --format='ACTOR %H %T'
+          cargo test --locked --manifest-path frontend/Cargo.toml --test typed_actor_receives -- --nocapture
+          cargo test --locked --manifest-path frontend/Cargo.toml --lib
+      - name: Actual compiler shift guest and IR mutation tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$SHIFT"
+          test "$(git rev-parse 'HEAD^{tree}')" = 2d12f81f5192433d69bd101ee6d54121d702eb8c
+          git log -1 --format='SHIFT %H %T'
+          python -m venv /tmp/atto-shift-env
+          /tmp/atto-shift-env/bin/pip install llvmlite==0.47.0
+          /tmp/atto-shift-env/bin/python tests/formal/checked-shift/test_shift.py
+          sudo apt-get update -qq
+          sudo apt-get install -y llvm-18-dev clang-18
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DBUILD_TESTING=ON
+          cmake --build build --target oreslang-llvmc --parallel 2
+          ORESLANG_LLVMC="$PWD/build/oreslang-llvmc" CLANG=clang-18 bash tests/native_odb1_bitshift_source_execution.sh
+          git diff --exit-code
