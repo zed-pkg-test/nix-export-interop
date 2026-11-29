@@ -54,3 +54,26 @@ jobs:
           cargo test --locked --manifest-path frontend/Cargo.toml --test return_first_bullet -- --nocapture
           cargo test --locked --manifest-path frontend/Cargo.toml --lib
           git diff --exit-code
+
+  macos-portability:
+    if: github.head_ref == 'atto-llvm-validation/20261128-angle-bundle'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      EXPECTED: ce9f4945b2152790edeb3e458af4ea82d91d9b9d
+      TREE: e7ce837736a990ca103800ebb52b32b0013d5418
+    steps:
+      - name: Checkout exact public source and build macOS host tests
+        run: |
+          set -euo pipefail
+          git init source
+          cd source
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$EXPECTED"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git log -1 --format='%H %T'
+          cmake -S native -B build-native -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native --parallel 2
+          ctest --test-dir build-native --no-tests=error --output-on-failure
