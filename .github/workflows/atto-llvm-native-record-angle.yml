@@ -13,10 +13,9 @@ jobs:
     env:
       GIT_TERMINAL_PROMPT: '0'
       BASE: eef33031acb4e668d6d0f80d29c7f752e4d0724b
-      RECORD: 2fa278dfd28c3456125c77e67a0e8fb262018191
       ANGLE: 0a4eed811abb1222cb749e1d98706172c6cddd3a
     steps:
-      - name: Exact source and real native LLVM compiler
+      - name: Exact reconciled public source and native LLVM SDK
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -25,22 +24,12 @@ jobs:
           cd source
           git config user.name 'Atto validation'
           git config user.email 'atto-validation@example.invalid'
-          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$RECORD" "$ANGLE"
-          for sha in "$BASE" "$RECORD" "$ANGLE"; do test "$(git rev-parse "$sha^{commit}")" = "$sha"; git log -1 --format='%H %T' "$sha"; done
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$ANGLE"
           git checkout --detach "$BASE"
-          git merge-base --is-ancestor "$RECORD" HEAD
-          git log -1 --format='RECORD %H %T'
+          git merge --no-ff --no-edit "$ANGLE"
+          test "$(git rev-parse 'HEAD^{tree}')" = c177943f84de2d6e3d1bf9697284fafad050c2ba
+          git log -1 --format='ANGLE %H %T'
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DBUILD_TESTING=ON
           cmake --build build --target oreslang-llvmc --parallel 2
-          ctest --test-dir build --no-tests=error --output-on-failure -R '^native_named_aggregate_types$'
-      - name: Test native angle return qualification
-        working-directory: source
-        run: |
-          set -euo pipefail
-          git merge --no-ff --no-edit "$ANGLE"
-          git log -1 --format='ANGLE %H %T'
-          cmake --build build --target oreslang-llvmc --parallel 2
-          ctest --test-dir build --no-tests=error --output-on-failure -R '^native_atto_callable_versions
-          git diff --exit-code
-
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^(native_named_aggregate_types|native_atto_callable_language_versions)$'
           git diff --exit-code
