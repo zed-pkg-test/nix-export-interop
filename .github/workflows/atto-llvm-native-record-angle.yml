@@ -40,5 +40,7 @@ jobs:
           git merge --no-ff --no-edit "$ANGLE"
           git log -1 --format='ANGLE %H %T'
           cmake --build build --target oreslang-llvmc --parallel 2
-          ctest --test-dir build -N | grep -Ei 'return|cli'
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^native_atto_callable_versions
+          git diff --exit-code
+
           git diff --exit-code
