@@ -1,0 +1,44 @@
+name: Public Atto LLVM native Record and angle
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-native-record-angle.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.head_ref == 'atto-llvm-validation/20261128-native-record-angle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 073d40e8e1528593eb95572b5992e890dea4a270
+      RECORD: 2fa278dfd28c3456125c77e67a0e8fb262018191
+      ANGLE: 87d6d83f4389b7153f78eaa72484f7844c700acb
+    steps:
+      - name: Exact source and real native LLVM compiler
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y llvm-18-dev clang-18
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$RECORD" "$ANGLE"
+          for sha in "$BASE" "$RECORD" "$ANGLE"; do test "$(git rev-parse "$sha^{commit}")" = "$sha"; git log -1 --format='%H %T' "$sha"; done
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$RECORD"
+          git log -1 --format='RECORD %H %T'
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DBUILD_TESTING=ON
+          cmake --build build --target oreslang-llvmc --parallel 2
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^native_named_aggregate_types$'
+      - name: Test native angle return qualification
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$ANGLE"
+          git log -1 --format='ANGLE %H %T'
+          cmake --build build --target oreslang-llvmc --parallel 2
+          ctest --test-dir build -N | grep -Ei 'return|cli'
+          git diff --exit-code
