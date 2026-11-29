@@ -1,0 +1,61 @@
+name: Public Atto LLVM contextual IR and mask stack
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atto-llvm-context-rank-mask.yml'
+permissions:
+  contents: read
+jobs:
+  verify-stack:
+    if: github.head_ref == 'atto-llvm-validation/20261128-context-rank-mask'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      BASE: 3ad859fca1fb94d5e08cacb5bafbeb4c9aeb0623
+      RANK: b514e2d8db846b65ae4e9aabdd7701f1a53d6da1
+      SCHEMA: 4973e30b091709c4de2ecd28bc3ec54c57e3134d
+      MASK: e7a3b3141e19fed413a0a044c34851d7c7034042
+    steps:
+      - name: Pin source and test checked contextual call rank
+        run: |
+          set -euo pipefail
+          git init source
+          cd source
+          git config user.name 'Atto validation'
+          git config user.email 'atto-validation@example.invalid'
+          git -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-source.llvm.git "$BASE" "$RANK" "$SCHEMA" "$MASK"
+          for sha in "$BASE" "$RANK" "$SCHEMA" "$MASK"; do
+            test "$(git rev-parse "$sha^{commit}")" = "$sha"
+            git log -1 --format='%H %T' "$sha"
+          done
+          git checkout --detach "$BASE"
+          git merge --no-ff --no-edit "$RANK"
+          git log -1 --format='RANK %H %T'
+          cargo test --locked --manifest-path frontend/Cargo.toml --lib -- --nocapture
+          cargo build --locked --manifest-path frontend/Cargo.toml --bin attoc
+          ATTOC="$PWD/frontend/target/debug/attoc" node frontend/tests/contextual_native_clang.mjs
+          if ! command -v z3; then sudo apt-get update -qq && sudo apt-get install -y z3; fi
+          z3 -smt2 tests/formal/contextual_call_rank.smt2 | tee /tmp/atto-rank-smt.log
+          diff -u <(printf 'unsat\nunsat\nunsat\nunsat\nsat\n') /tmp/atto-rank-smt.log
+      - name: Verify typed lexical schema combined prefix
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$SCHEMA"
+          git log -1 --format='SCHEMA %H %T'
+          cargo test --locked --manifest-path frontend/Cargo.toml --lib -- --nocapture
+          cargo test --locked --manifest-path frontend/Cargo.toml --test return_first_bullet -- --nocapture
+          cargo build --locked --manifest-path frontend/Cargo.toml --bin attoc
+          ATTOC="$PWD/frontend/target/debug/attoc" node frontend/tests/contextual_native_clang.mjs
+      - name: Verify optimized mask against real linked native guests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git merge --no-ff --no-edit "$MASK"
+          git log -1 --format='MASK %H %T'
+          cargo build --locked --bin atto-llvm
+          ATTO_LLVM="$PWD/target/debug/atto-llvm" node tests/native_scalar_mask_guest.mjs | tee /tmp/atto-mask.log
+          grep -Fx 'NATIVE_MASK_GUEST_PASS probes=143 executions=22 negative=2' /tmp/atto-mask.log
+          cargo test --locked
+          git diff --exit-code
